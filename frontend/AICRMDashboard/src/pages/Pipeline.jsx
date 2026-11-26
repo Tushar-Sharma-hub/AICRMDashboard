@@ -41,8 +41,8 @@ export default function Pipeline() {
 
   useEffect(() => {
     leadsApi
-      .list()
-      .then((res) => setBoard(toBoard(res.leads)))
+      .listAll()
+      .then((allLeads) => setBoard(toBoard(allLeads)))
       .catch(() => setBoard(toBoard([])));
   }, []);
 

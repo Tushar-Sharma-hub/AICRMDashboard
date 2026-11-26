@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Plus,
   Search,
@@ -45,10 +45,16 @@ import {
 import { cn } from "../lib/utils";
 import { toast } from "sonner";
 
+const PAGE_SIZE = 25;
+
 export default function Leads() {
-  const [leads, setLeads] = useState(null);
+  const [listResult, setListResult] = useState(null);
+  const [summary, setSummary] = useState(null);
   const [filters, setFilters] = useState({ status: "", priority: "", source: "", search: "" });
   const [sort, setSort] = useState({ key: "updatedAt", dir: "desc" });
+  const [page, setPage] = useState(1);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selected, setSelected] = useState(() => new Set());
   const [view, setView] = useState("table"); // "table" | "grid"
 
@@ -59,89 +65,106 @@ export default function Leads() {
   const [bulkOpen, setBulkOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  const load = () => {
-    setLeads(null);
+  const reload = () => {
+    setListResult(null);
+    setSummary(null);
     setSelected(new Set());
-    leadsApi.list().then((res) => setLeads(res.leads)).catch(() => setLeads([]));
+    setPage(1);
+    setRefreshKey((key) => key + 1);
   };
-  useEffect(load, []);
 
-  /* ── Derived data ─────────────────────────────────────────────────── */
-  // Counts per stage drive the quick-filter chips (independent of the active
-  // stage filter so the numbers stay stable).
-  const stageCounts = useMemo(() => {
-    const c = { All: leads?.length || 0 };
-    LEAD_STAGES.forEach((s) => (c[s] = 0));
-    (leads || []).forEach((l) => (c[l.status] = (c[l.status] || 0) + 1));
-    return c;
-  }, [leads]);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(filters.search), 250);
+    return () => clearTimeout(timer);
+  }, [filters.search]);
 
-  const kpis = useMemo(() => {
-    const list = leads || [];
-    const open = list.filter((l) => l.status !== "Won" && l.status !== "Lost");
-    const openValue = open.reduce((s, l) => s + (l.value || 0), 0);
-    const wonValue = list
-      .filter((l) => l.status === "Won")
-      .reduce((s, l) => s + (l.value || 0), 0);
-    const total = list.reduce((s, l) => s + (l.value || 0), 0);
-    return {
-      count: list.length,
-      openValue,
-      wonValue,
-      avg: list.length ? Math.round(total / list.length) : 0,
+  const requestParams = {
+    page,
+    limit: PAGE_SIZE,
+    status: filters.status,
+    priority: filters.priority,
+    source: filters.source,
+    search: debouncedSearch,
+    sortBy: sort.key,
+    sortOrder: sort.dir,
+    includeSummary: page === 1,
+  };
+  const requestKey = JSON.stringify(requestParams);
+  const currentResult =
+    listResult?.key === requestKey ? listResult.result : null;
+  const leads = currentResult?.leads ?? null;
+  const pagination = currentResult?.pagination ?? {
+    page,
+    limit: PAGE_SIZE,
+    total: 0,
+    totalPages: 0,
+  };
+
+  useEffect(() => {
+    let active = true;
+
+    leadsApi
+      .list(JSON.parse(requestKey))
+      .then((response) => {
+        if (!active) return;
+        const lastPage = response.pagination.totalPages || 1;
+        if (page > lastPage) {
+          setPage(lastPage);
+          return;
+        }
+        setListResult({ key: requestKey, result: response });
+        if (response.summary) setSummary(response.summary);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setListResult({
+          key: requestKey,
+          result: {
+            leads: [],
+            pagination: { page, limit: PAGE_SIZE, total: 0, totalPages: 0 },
+          },
+        });
+        toast.error(error?.message ?? "Could not load leads");
+      });
+
+    return () => {
+      active = false;
     };
-  }, [leads]);
+  }, [requestKey, refreshKey, page]);
 
-  const filtered = useMemo(() => {
-    if (!leads) return [];
-    return leads.filter((l) => {
-      if (filters.status && l.status !== filters.status) return false;
-      if (filters.priority && l.priority !== filters.priority) return false;
-      if (filters.source && l.source !== filters.source) return false;
-      if (filters.search) {
-        const q = filters.search.toLowerCase();
-        return (
-          l.name?.toLowerCase().includes(q) ||
-          l.company?.toLowerCase().includes(q) ||
-          l.email?.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [leads, filters]);
-
-  const sorted = useMemo(() => {
-    const arr = [...filtered];
-    const { key, dir } = sort;
-    arr.sort((a, b) => {
-      let av, bv;
-      if (key === "name") {
-        av = a.name?.toLowerCase() || "";
-        bv = b.name?.toLowerCase() || "";
-      } else if (key === "value") {
-        av = a.value || 0;
-        bv = b.value || 0;
-      } else {
-        av = new Date(a.updatedAt).getTime();
-        bv = new Date(b.updatedAt).getTime();
-      }
-      if (av < bv) return dir === "asc" ? -1 : 1;
-      if (av > bv) return dir === "asc" ? 1 : -1;
-      return 0;
-    });
-    return arr;
-  }, [filtered, sort]);
+  const stageCounts = summary?.stageCounts ?? { All: 0 };
+  const kpis = {
+    count: summary?.totalLeads ?? 0,
+    openValue: summary?.openPipelineValue ?? 0,
+    wonValue: summary?.wonValue ?? 0,
+    avg: summary?.averageDealSize ?? 0,
+  };
+  const sorted = leads || [];
 
   const filtersActive =
     filters.status || filters.priority || filters.source || filters.search;
 
   /* ── Handlers ─────────────────────────────────────────────────────── */
-  const toggleSort = (key) =>
-    setSort((s) =>
-      s.key === key
-        ? { key, dir: s.dir === "asc" ? "desc" : "asc" }
+  const changeFilters = (nextFilters) => {
+    setFilters(nextFilters);
+    setPage(1);
+    setSelected(new Set());
+  };
+
+  const toggleSort = (key) => {
+    setSort((current) =>
+      current.key === key
+        ? { key, dir: current.dir === "asc" ? "desc" : "asc" }
         : { key, dir: key === "name" ? "asc" : "desc" }
     );
+    setPage(1);
+    setSelected(new Set());
+  };
+
+  const goToPage = (nextPage) => {
+    setSelected(new Set());
+    setPage(nextPage);
+  };
 
   const openNew = () => {
     setEditing(null);
@@ -172,7 +195,7 @@ export default function Leads() {
       toast.success("Lead deleted");
       setToDelete(null);
       setDrawerLead(null);
-      load();
+      reload();
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -186,7 +209,7 @@ export default function Leads() {
       await Promise.all([...selected].map((id) => leadsApi.remove(id)));
       toast.success(`${selected.size} leads deleted`);
       setBulkOpen(false);
-      load();
+      reload();
     } catch (err) {
       toast.error(err.message);
     } finally {
@@ -196,8 +219,24 @@ export default function Leads() {
 
   /* Export to CSV. If rows are checked, export just those; otherwise export
      the current filtered + sorted view. */
-  const exportCSV = () => {
-    const rows = selected.size > 0 ? sorted.filter((l) => selected.has(l._id)) : sorted;
+  const exportCSV = async () => {
+    let rows;
+    try {
+      rows = selected.size > 0
+        ? sorted.filter((lead) => selected.has(lead._id))
+        : await leadsApi.listAll({
+            status: filters.status,
+            priority: filters.priority,
+            source: filters.source,
+            search: filters.search,
+            sortBy: sort.key,
+            sortOrder: sort.dir,
+          });
+    } catch (error) {
+      toast.error(error?.message ?? "Could not export leads");
+      return;
+    }
+
     if (!rows.length) {
       toast.error("Nothing to export");
       return;
@@ -276,7 +315,10 @@ export default function Leads() {
             <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-soft" />
             <input
               value={filters.search}
-              onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+              maxLength={100}
+              onChange={(e) =>
+                changeFilters({ ...filters, search: e.target.value })
+              }
               placeholder="Search by name, company or email…"
               className="h-10 w-full rounded-xl border border-line bg-surface pl-10 pr-4 text-sm focus:border-brand-400 focus:outline-none focus:ring-2 focus:ring-brand-500/20"
             />
@@ -284,13 +326,13 @@ export default function Leads() {
           <div className="grid grid-cols-2 gap-2 lg:flex">
             <Filter
               value={filters.priority}
-              onChange={(v) => setFilters({ ...filters, priority: v })}
+              onChange={(v) => changeFilters({ ...filters, priority: v })}
               all="All priority"
               options={LEAD_PRIORITIES}
             />
             <Filter
               value={filters.source}
-              onChange={(v) => setFilters({ ...filters, source: v })}
+              onChange={(v) => changeFilters({ ...filters, source: v })}
               all="All sources"
               options={LEAD_SOURCES}
             />
@@ -303,7 +345,7 @@ export default function Leads() {
             label="All"
             count={stageCounts.All}
             active={!filters.status}
-            onClick={() => setFilters({ ...filters, status: "" })}
+            onClick={() => changeFilters({ ...filters, status: "" })}
           />
           {LEAD_STAGES.map((s) => (
             <StageChip
@@ -312,22 +354,28 @@ export default function Leads() {
               count={stageCounts[s]}
               dot={STAGE_STYLES[s]?.dot}
               active={filters.status === s}
-              onClick={() => setFilters({ ...filters, status: s })}
+              onClick={() => changeFilters({ ...filters, status: s })}
             />
           ))}
 
           <div className="ml-auto flex items-center gap-3">
             {filtersActive && (
               <button
-                onClick={() => setFilters({ status: "", priority: "", source: "", search: "" })}
+                onClick={() =>
+                  changeFilters({ status: "", priority: "", source: "", search: "" })
+                }
                 className="inline-flex items-center gap-1 text-sm font-medium text-ink-soft transition hover:text-ink"
               >
                 <X className="h-3.5 w-3.5" /> Clear
               </button>
             )}
             <span className="text-sm text-ink-soft">
-              <span className="font-semibold text-ink">{sorted.length}</span> of{" "}
-              {leads?.length ?? 0}
+              Showing{" "}
+              <span className="font-semibold text-ink">
+                {pagination.total ? (page - 1) * PAGE_SIZE + 1 : 0}–
+                {Math.min(page * PAGE_SIZE, pagination.total)}
+              </span>{" "}
+              of {pagination.total}
             </span>
             <ViewToggle view={view} onChange={setView} />
           </div>
@@ -472,6 +520,28 @@ export default function Leads() {
         </Card>
       )}
 
+      {pagination.totalPages > 1 && (
+        <div className="flex items-center justify-between">
+          <Button
+            variant="outline"
+            disabled={page <= 1 || leads === null}
+            onClick={() => goToPage(Math.max(1, page - 1))}
+          >
+            Previous
+          </Button>
+          <span className="text-sm text-ink-soft">
+            Page {pagination.page} of {pagination.totalPages}
+          </span>
+          <Button
+            variant="outline"
+            disabled={page >= pagination.totalPages || leads === null}
+            onClick={() => goToPage(page + 1)}
+          >
+            Next
+          </Button>
+        </div>
+      )}
+
       {/* Floating bulk action bar */}
       {selected.size > 0 && (
         <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-line bg-surface px-3 py-2 shadow-[var(--shadow-pop)] animate-fade-up">
@@ -495,7 +565,7 @@ export default function Leads() {
         open={formOpen}
         onClose={() => setFormOpen(false)}
         lead={editing}
-        onSaved={load}
+        onSaved={reload}
       />
       <LeadDrawer
         open={Boolean(drawerLead)}

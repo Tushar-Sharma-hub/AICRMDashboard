@@ -60,7 +60,7 @@ export default function Dashboard() {
   useEffect(() => {
     analyticsApi.overview().then(setData).catch(() => setData(false));
     contactsApi.list().then((res) => setContacts(res.contacts || [])).catch(() => {});
-    leadsApi.list().then((res) => setLeads(res.leads || [])).catch(() => {});
+    leadsApi.listAll().then(setLeads).catch(() => {});
     tasksApi.list().then((res) => setTasks(res.tasks || [])).catch(() => {});
   }, []);
 

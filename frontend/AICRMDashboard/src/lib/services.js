@@ -11,6 +11,39 @@ export const authApi = {
 /* ── Leads ──────────────────────────────────────────────────────────── */
 export const leadsApi = {
   list: (params) => api.get("/leads", { params }),
+  listAll: async (params = {}) => {
+    const pageSize = 100;
+    const pagesPerBatch = 5;
+    const firstPage = await api.get("/leads", {
+      params: { ...params, page: 1, limit: pageSize, includeSummary: false },
+    });
+    const leads = [...firstPage.leads];
+    const totalPages = firstPage.pagination.totalPages;
+
+    for (let firstPageInBatch = 2; firstPageInBatch <= totalPages; firstPageInBatch += pagesPerBatch) {
+      const lastPageInBatch = Math.min(
+        firstPageInBatch + pagesPerBatch - 1,
+        totalPages
+      );
+      const pages = await Promise.all(
+        Array.from(
+          { length: lastPageInBatch - firstPageInBatch + 1 },
+          (_, index) =>
+            api.get("/leads", {
+              params: {
+                ...params,
+                page: firstPageInBatch + index,
+                limit: pageSize,
+                includeSummary: false,
+              },
+            })
+        )
+      );
+      pages.forEach((response) => leads.push(...response.leads));
+    }
+
+    return leads;
+  },
   get: (id) => api.get(`/leads/${id}`),
   create: (data) => api.post("/leads", data),
   update: (id, data) => api.put(`/leads/${id}`, data),

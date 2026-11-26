@@ -78,6 +78,16 @@ The backend uses standard HTTP status codes to make API responses predictable.
 
 Error responses include a message describing what went wrong so the frontend can handle failures appropriately.
 
+## Lead pagination
+
+`GET /api/leads` returns 25 leads per page by default. It supports `page`, `limit` (maximum 100), `status`, `priority`, `source`, `search`, `sortBy`, and `sortOrder` query parameters. For example:
+
+```text
+GET /api/leads?page=2&limit=25&status=Qualified&sortBy=updatedAt&sortOrder=desc
+```
+
+The response includes the current `leads`, a `pagination` object with the filtered result total and page count, and a `summary` with owner-wide totals used by the Leads page. Set `includeSummary=false` when retrieving additional pages for bulk consumers that do not need those totals. Invalid filters, sort fields, and page sizes return `400`.
+
 ## Notes
 
 - The backend exposes authenticated routes under `/api/*`.
@@ -87,6 +97,7 @@ Error responses include a message describing what went wrong so the frontend can
 ## Useful commands
 
 - Backend: `npm run dev` (hot reload with nodemon)
+- Backend tests: `npm test`
 - Frontend: `npm run dev` (Vite development server)
 - Frontend build: `npm run build`
 

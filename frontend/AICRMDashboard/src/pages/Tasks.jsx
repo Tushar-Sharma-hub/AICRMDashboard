@@ -397,7 +397,7 @@ export default function Tasks() {
 
   useEffect(() => {
     load();
-    leadsApi.list().then((res) => setLeads(res.leads)).catch(() => {});
+    leadsApi.listAll().then(setLeads).catch(() => {});
   }, []);
 
   // ── KPI counts ───────────────────────────────────────────────────────────

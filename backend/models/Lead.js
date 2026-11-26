@@ -2,6 +2,14 @@ import mongoose from "mongoose";
 
 export const LEAD_STATUSES = ["New", "Qualified", "Proposal", "Won", "Lost"];
 export const LEAD_PRIORITIES = ["Low", "Medium", "High"];
+export const LEAD_SOURCES = [
+  "Website",
+  "Referral",
+  "Cold Outreach",
+  "Social",
+  "Event",
+  "Other",
+];
 
 // index: true meaning =>
 // An index in MongoDB is a data structure that stores the values of one or more fields to make queries faster. 
@@ -57,7 +65,7 @@ const leadSchema = new mongoose.Schema(
 
     source: {
       type: String,
-      enum: ["Website", "Referral", "Cold Outreach", "Social", "Event", "Other"],
+      enum: LEAD_SOURCES,
       default: "Other",
     },
 
@@ -97,4 +105,10 @@ const leadSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-export const Lead = mongoose.model("Lead",leadSchema);
+leadSchema.index({ owner: 1, updatedAt: -1, _id: -1 });
+leadSchema.index({ owner: 1, status: 1, updatedAt: -1, _id: -1 });
+leadSchema.index({ owner: 1, name: 1, _id: 1 });
+leadSchema.index({ owner: 1, value: 1, _id: 1 });
+leadSchema.index({ owner: 1, order: 1, createdAt: -1, _id: -1 });
+
+export const Lead = mongoose.model("Lead", leadSchema);

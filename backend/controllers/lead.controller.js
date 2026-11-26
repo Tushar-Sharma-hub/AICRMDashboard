@@ -1,21 +1,75 @@
-import { Lead } from "../models/Lead.js";
+import { LEAD_STATUSES, Lead } from "../models/Lead.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { ApiError } from "../utils/ApiError.js";
+import { parseLeadListQuery } from "../utils/leadQuery.js";
 
 export const getLeads = asyncHandler(async (req, res) => {
-  const { status, priority, source, search } = req.query;
+  const { page, limit, skip, filter: queryFilter, sort, includeSummary } =
+    parseLeadListQuery(req.query);
+  const filter = { ...queryFilter, owner: req.user._id };
 
-  const filter = { owner: req.user._id };
-  if (status) filter.status = status;
-  if (priority) filter.priority = priority;
-  if (source) filter.source = source;
-  if (search) {
-    const rx = new RegExp(search, "i");
-    filter.$or = [{ name: rx }, { email: rx }, { company: rx }];
+  const [leads, total, groupedStages] = await Promise.all([
+    Lead.find(filter).sort(sort).skip(skip).limit(limit).lean(),
+    Lead.countDocuments(filter),
+    includeSummary
+      ? Lead.aggregate([
+          { $match: { owner: req.user._id } },
+          {
+            $group: {
+              _id: "$status",
+              count: { $sum: 1 },
+              value: { $sum: { $ifNull: ["$value", 0] } },
+            },
+          },
+        ])
+      : Promise.resolve(null),
+  ]);
+
+  const response = {
+    success: true,
+    count: total,
+    leads,
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+    },
+  };
+
+  if (groupedStages) {
+    const stageCounts = { All: 0 };
+    LEAD_STATUSES.forEach((status) => {
+      stageCounts[status] = 0;
+    });
+
+    let totalValue = 0;
+    let openPipelineValue = 0;
+    let wonValue = 0;
+
+    for (const stage of groupedStages) {
+      stageCounts[stage._id] = stage.count;
+      stageCounts.All += stage.count;
+      totalValue += stage.value;
+
+      if (stage._id === "Won") wonValue = stage.value;
+      if (stage._id !== "Won" && stage._id !== "Lost") {
+        openPipelineValue += stage.value;
+      }
+    }
+
+    response.summary = {
+      totalLeads: stageCounts.All,
+      stageCounts,
+      openPipelineValue,
+      wonValue,
+      averageDealSize: stageCounts.All
+        ? Math.round(totalValue / stageCounts.All)
+        : 0,
+    };
   }
 
-  const leads = await Lead.find(filter).sort({ order: 1, createdAt: -1 });
-  res.json({ success: true, count: leads.length, leads });
+  res.json(response);
 });
 
 export const getLead = asyncHandler(async (req, res) => {

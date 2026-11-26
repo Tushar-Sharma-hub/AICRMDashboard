@@ -9,14 +9,32 @@ export const authApi = {
 };
 
 /* ── Leads ──────────────────────────────────────────────────────────── */
+const requireLeadPagination = (response) => {
+  const pagination = response?.pagination;
+  const hasPagination = ["page", "limit", "total", "totalPages"].every(
+    (key) => Number.isSafeInteger(pagination?.[key])
+  );
+
+  if (!Array.isArray(response?.leads) || !hasPagination) {
+    throw new Error(
+      "The leads API is missing pagination data. Deploy the backend version that supports paginated leads."
+    );
+  }
+
+  return response;
+};
+
 export const leadsApi = {
-  list: (params) => api.get("/leads", { params }),
+  list: async (params) =>
+    requireLeadPagination(await api.get("/leads", { params })),
   listAll: async (params = {}) => {
     const pageSize = 100;
     const pagesPerBatch = 5;
-    const firstPage = await api.get("/leads", {
-      params: { ...params, page: 1, limit: pageSize, includeSummary: false },
-    });
+    const firstPage = requireLeadPagination(
+      await api.get("/leads", {
+        params: { ...params, page: 1, limit: pageSize, includeSummary: false },
+      })
+    );
     const leads = [...firstPage.leads];
     const totalPages = firstPage.pagination.totalPages;
 
@@ -29,14 +47,16 @@ export const leadsApi = {
         Array.from(
           { length: lastPageInBatch - firstPageInBatch + 1 },
           (_, index) =>
-            api.get("/leads", {
-              params: {
-                ...params,
-                page: firstPageInBatch + index,
-                limit: pageSize,
-                includeSummary: false,
-              },
-            })
+            api
+              .get("/leads", {
+                params: {
+                  ...params,
+                  page: firstPageInBatch + index,
+                  limit: pageSize,
+                  includeSummary: false,
+                },
+              })
+              .then(requireLeadPagination)
         )
       );
       pages.forEach((response) => leads.push(...response.leads));

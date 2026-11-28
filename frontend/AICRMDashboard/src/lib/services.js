@@ -25,6 +25,7 @@ const requireLeadPagination = (response) => {
 };
 
 export const leadsApi = {
+<<<<<<< Updated upstream
   list: async (params) =>
     requireLeadPagination(await api.get("/leads", { params })),
   listAll: async (params = {}) => {
@@ -35,6 +36,15 @@ export const leadsApi = {
         params: { ...params, page: 1, limit: pageSize, includeSummary: false },
       })
     );
+=======
+  list: (params) => api.get("/leads", { params }),
+  listAll: async (params = {}) => {
+    const pageSize = 100;
+    const pagesPerBatch = 5;
+    const firstPage = await api.get("/leads", {
+      params: { ...params, page: 1, limit: pageSize, includeSummary: false },
+    });
+>>>>>>> Stashed changes
     const leads = [...firstPage.leads];
     const totalPages = firstPage.pagination.totalPages;
 
@@ -47,6 +57,7 @@ export const leadsApi = {
         Array.from(
           { length: lastPageInBatch - firstPageInBatch + 1 },
           (_, index) =>
+<<<<<<< Updated upstream
             api
               .get("/leads", {
                 params: {
@@ -57,6 +68,16 @@ export const leadsApi = {
                 },
               })
               .then(requireLeadPagination)
+=======
+            api.get("/leads", {
+              params: {
+                ...params,
+                page: firstPageInBatch + index,
+                limit: pageSize,
+                includeSummary: false,
+              },
+            })
+>>>>>>> Stashed changes
         )
       );
       pages.forEach((response) => leads.push(...response.leads));
